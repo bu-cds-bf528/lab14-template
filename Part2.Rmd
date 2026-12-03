@@ -25,7 +25,13 @@ from any integration.
 - `version_b`: all **cytotoxic T cells** removed from the second batch
 
 Answer the questions in this document as you go, in the **Your answers**
-spaces. The knitted HTML is what you hand in.
+spaces. 
+
+```{r}
+install.packages("devtools")
+devtools::install_github("immunogenomics/lisi")
+
+```
 
 ```{r libraries}
 library(Seurat)
