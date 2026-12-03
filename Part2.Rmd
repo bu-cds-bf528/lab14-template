@@ -1,0 +1,332 @@
+---
+title: "Integration Lab, Case 3: A Cell Type Missing from One Batch"
+author: "BF528"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+params:
+  rds: "pbmc_imbalance.rds"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 12, fig.height = 5)
+```
+
+PBMCs from two batches, profiled with two versions of the 10x chemistry. The
+data were balanced so each batch has the same number of each of five cell
+types. The cell-type labels (`CellType`) come from the original study, not
+from any integration.
+
+- `balanced`: nothing removed (the control)
+- `version_a`: all **B cells** removed from the second batch
+- `version_b`: all **cytotoxic T cells** removed from the second batch
+
+Answer the questions in this document as you go, in the **Your answers**
+spaces. The knitted HTML is what you hand in.
+
+```{r libraries}
+library(Seurat)
+library(harmony)
+library(lisi)
+library(dplyr)
+library(ggplot2)
+library(patchwork)
+set.seed(528)
+```
+
+# Helper functions (given)
+
+These wrap the steps you have already run in Cases 1 and 2, so you can apply
+them to several versions quickly. Read what each one expects and returns.
+
+```{r helpers}
+# ---- process_version() ---------------------------------------------------------
+# Runs the standard workflow and Harmony on one version.
+#   obj:        an unprocessed Seurat object, as loaded from the .rds file
+#   resolution: clustering resolution. Keep the default (0.1) for every
+#               version: it was chosen so the balanced data give one cluster
+#               per cell type
+# Returns the object with:
+#   - a "harmony" reduction (the integrated embedding)
+#   - a "umap_harmony" reduction (UMAP of the integrated embedding)
+#   - a "clusters_harmony" metadata column (unsupervised clusters)
+process_version <- function(obj, resolution = 0.1) {
+  obj[["RNA"]] <- JoinLayers(obj[["RNA"]])
+  obj[["RNA"]] <- split(obj[["RNA"]], f = obj$Method)
+
+  obj <- NormalizeData(obj)
+  obj <- FindVariableFeatures(obj)
+  obj <- ScaleData(obj)
+  obj <- RunPCA(obj, verbose = FALSE)
+
+  obj <- IntegrateLayers(obj, method = HarmonyIntegration,
+                         orig.reduction = "pca", new.reduction = "harmony",
+                         verbose = FALSE)
+  obj <- FindNeighbors(obj, reduction = "harmony")
+  obj <- FindClusters(obj, resolution = resolution, cluster.name = "clusters_harmony")
+  obj <- RunUMAP(obj, reduction = "harmony", dims = 1:10, reduction.name = "umap_harmony")
+
+  JoinLayers(obj)
+}
+
+# ---- plot_clusters_vs_labels() --------------------------------------------------
+# Unsupervised clusters (left) next to the true cell labels (right).
+#   obj:   a Seurat object after process_version()
+#   title: a title for the pair of plots
+# Cluster numbers and colors come from Seurat's clustering of this object, so
+# they can differ between versions. Cell types keep the same colors everywhere.
+plot_clusters_vs_labels <- function(obj, title = "") {
+  all_types <- c("B cell", "CD14+ monocyte", "CD4+ T cell",
+                 "Cytotoxic T cell", "Natural killer cell")
+  type_cols <- setNames(scales::hue_pal()(length(all_types)), all_types)
+
+  ((DimPlot(obj, reduction = "umap_harmony", group.by = "clusters_harmony",
+            label = TRUE) +
+      NoLegend() + ggtitle("Unsupervised clustering")) |
+   (DimPlot(obj, reduction = "umap_harmony", group.by = "CellType",
+            cols = type_cols, label = TRUE, repel = TRUE) +
+      NoLegend() + ggtitle("True cell labels"))) +
+    plot_annotation(title = title)
+}
+
+# ---- highlight_cell_type() ------------------------------------------------------
+# One cell type in red on the integrated UMAP, everything else in grey.
+#   obj:       a Seurat object after process_version()
+#   cell_type: a value from the CellType column, e.g. "B cell"
+highlight_cell_type <- function(obj, cell_type, title = cell_type) {
+  DimPlot(obj, reduction = "umap_harmony",
+          cells.highlight = colnames(obj)[obj$CellType == cell_type],
+          cols.highlight = "red", sizes.highlight = 0.5) +
+    NoLegend() + ggtitle(title)
+}
+
+# ---- clisi_by_type() ------------------------------------------------------------
+# Mean cLISI for each cell type on the integrated embedding.
+# Near 1: a cell's neighbors are its own type. Higher: mixed with other types.
+#   obj:     a Seurat object after process_version()
+#   version: a name for this version, used in the output table
+clisi_by_type <- function(obj, version) {
+  per_cell <- lisi::compute_lisi(Embeddings(obj, "harmony"),
+                                 data.frame(CellType = obj$CellType), "CellType")
+  data.frame(version = version, cell_type = obj$CellType, cLISI = per_cell$CellType) |>
+    group_by(version, cell_type) |>
+    summarise(cLISI = mean(cLISI), n = n(), .groups = "drop")
+}
+```
+
+# Load and process the given versions
+
+```{r load}
+versions <- readRDS(params$rds)
+lapply(versions, function(o) table(o$CellType, o$Method))
+```
+
+`process_version()` takes the unprocessed objects straight from the file.
+
+```{r process}
+balanced  <- process_version(versions$balanced)
+version_a <- process_version(versions$version_a)
+version_b <- process_version(versions$version_b)
+```
+
+**Before going further, predict:** in each version, the remaining cells of the
+removed type have no match in the other batch. Where do you think they'll end
+up after integration: in their own cluster, or merged with another cell type?
+Which one, and why?
+
+
+
+
+
+
+
+
+
+# Clusters and cell types
+
+Each plot takes a processed object, plus the processed balanced object as the
+`reference` for colors.
+
+```{r clusters-balanced}
+plot_clusters_vs_labels(balanced, title = "Balanced")
+```
+
+```{r clusters-a}
+plot_clusters_vs_labels(version_a,
+                        title = "Version A: B cells removed from batch 2")
+```
+
+```{r clusters-b}
+plot_clusters_vs_labels(version_b,
+                        title = "Version B: cytotoxic T cells removed from batch 2")
+```
+
+Number of clusters in each:
+
+```{r cluster-counts}
+c(balanced  = length(unique(balanced$clusters_harmony)),
+  version_a = length(unique(version_a$clusters_harmony)),
+  version_b = length(unique(version_b$clusters_harmony)))
+```
+
+# Where did the removed cells go?
+
+```{r highlight}
+highlight_cell_type(balanced,  "B cell", "B cells, balanced") |
+  highlight_cell_type(version_a, "B cell", "B cells, version A")
+
+highlight_cell_type(balanced,  "Cytotoxic T cell", "Cytotoxic T cells, balanced") |
+  highlight_cell_type(version_b, "Cytotoxic T cell", "Cytotoxic T cells, version B")
+```
+
+# cLISI per cell type
+
+```{r clisi}
+clisi_df <- bind_rows(clisi_by_type(balanced,  "balanced"),
+                      clisi_by_type(version_a, "version_a"),
+                      clisi_by_type(version_b, "version_b"))
+clisi_df
+```
+
+```{r clisi-plot, fig.width = 10}
+ggplot(clisi_df, aes(cell_type, cLISI, fill = version)) +
+  geom_col(position = "dodge") +
+  geom_hline(yintercept = 1, linetype = "dashed") +
+  labs(x = NULL, y = "Mean cLISI (1 = neighbors all the same type)", fill = "Version") +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 30, hjust = 1))
+```
+
+**Questions:**
+
+1. How many clusters does the balanced data have? How many does each version
+   have?
+   
+   
+   
+2. In the balanced data, which cluster holds the cytotoxic T cells? What else
+   is in it, and why might that be?
+   
+   
+   
+3. In version B, where did the remaining cytotoxic T cells go? Which cell
+   types do they now share clusters with?
+   
+   
+   
+4. In version A, where did the remaining B cells go?
+
+
+
+5. Which cell type's cLISI changed the most? How does that match what you see
+   on the UMAPs?
+   
+   
+   
+6. The experiment was the same for both cell types. Why did one lose its
+   cluster and the other not? Use your answer to question 2.
+
+
+
+# Your turn: design your own version
+
+Choose one cell type to remove from the second batch: `"CD4+ T cell"`,
+`"Natural killer cell"` or `"CD14+ monocyte"`.
+
+**Before running anything, predict** for all three cell types: will each keep
+its own cluster after integration, and if not, which cluster will its cells
+join? Explain each prediction using what you learned from versions A and B.
+
+
+
+The second batch is:
+
+```{r batch2}
+batch2 <- "10x Chromium (v3)"   # check against the tables printed above
+```
+
+**Step 1. Make your version.** Start from `versions$balanced` (the
+*unprocessed* balanced object) and use `subset()` to keep every cell except
+your chosen cell type in `batch2`. Check the result with a table of `CellType`
+by `Method`.
+
+```{r my-version-make}
+# Your code here
+
+```
+
+**Step 2. Process it.** Pass your new object to `process_version()`.
+
+```{r my-version-process}
+# Your code here
+
+```
+
+**Step 3. Look at the result.** Use the helpers on your processed object:
+
+- `plot_clusters_vs_labels()`, with `reference = balanced`
+- `highlight_cell_type()` for your chosen cell type, next to the same plot for
+  `balanced`
+- the number of clusters
+- `clisi_by_type()`, combined with `clisi_df` so you can compare it with the
+  balanced data
+
+```{r my-version-plots}
+# Your code here
+
+```
+
+Was your prediction right? If not, wait and we'll discuss what the results look
+like trying every possible subset of cells. 
+
+
+
+
+
+
+
+
+# Did Harmony do something wrong?
+
+No, it assumes that each batch contains the same kinds of cells, and its job is
+to line up similar cells across batches. In version B, the cytotoxic T cells in
+the first batch had no match in the second batch, because we removed them. 
+The CD4+ and NK cells are close transcriptionally in expression and that's why
+they ended up being aligned with.
+
+The B cells were removed the same way and kept their cluster, because nothing
+in the second batch looked enough like a B cell to be mistaken for one. This is
+again a function of the biology of the cells where B cells tend to be fairly
+transcriptionally distinct from the other immune cells. 
+
+Integration also changed only the embedding. The cytotoxic T cells'
+expression values are exactly what they were, and analyses on the counts,
+such as differential expression with the original labels, would still find
+them. What changed is that the integrated clusters no longer show them as a
+separate population.
+
+Even in the integrated embedding, the cytotoxic T cells may not be fully
+merged. They may still sit together at the edge of the CD4 T or NK cluster,
+and clustering at a higher resolution could separate them again. But you would
+only think to try that if you suspected a population was missing. At the
+resolution chosen for the balanced data, the integrated clusters simply show
+one fewer cell type, with no sign that anything is wrong.
+
+Remember to always check the results of integration to evaluate quantitatively
+along with doing simple analyses for biological coherence. 
+
+
+# If you finish early
+
+- Rerun the clustering for version B at a few higher resolutions. Can you
+  recover the cytotoxic T cells as their own cluster? At what resolution?
+- Instead of removing cytotoxic T cells entirely, keep 10% of them in the
+  second batch. Do they keep their cluster?
+
+
+```{r session}
+sessionInfo()
+```

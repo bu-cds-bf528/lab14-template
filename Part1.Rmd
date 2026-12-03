@@ -1,0 +1,334 @@
+---
+title: "Integration Lab: Does Integration Work?"
+author: "BF528"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+params:
+  panc8_rds: "/projectnb/bf528/materials/labs/lab14/panc8.rds"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 10, fig.height = 4.5)
+```
+
+In this lab you will integrate datasets with two methods, Harmony and Seurat's
+CCA, and measure what each one did using the metrics from lecture.
+
+1. **Pancreas:** islet cells from several technologies.
+2. **Cell lines:** Jurkat and 293T cells in three batches. You apply the same
+   integration and scoring to a new dataset.
+
+Most of the code is given. Chunks marked **Your turn** are for you to write.
+Answer the questions in this document as you go, in the **Your answers**
+spaces, pointing to a plot or a metric for every answer.
+
+
+During this installation, if it asks you to update packages, hit return on the empty line (do **not** update).
+```{r}
+install.packages("remotes")
+remotes::install_github("carmonalab/scIntegrationMetrics")
+
+```
+
+
+```{r libraries}
+library(Seurat)
+library(harmony)
+library(scIntegrationMetrics)
+library(mclust)
+library(ggplot2)
+library(patchwork)
+set.seed(528)
+```
+
+# The metrics
+
+`getIntegrationMetrics()` from scIntegrationMetrics scores one reduction of a
+Seurat object. It needs the metadata column with the batch (`meta.batch`), the
+column with cell-type labels made independently of the integration
+(`meta.label`), and the reduction to score (`method.reduction`).
+
+We discussed in class most of these metrics.
+
+| Metric | Measures | Better |
+| --- | --- | --- |
+| `iLISI` | Batch mixing: effective number of batches among neighbors | Higher, up to what the design allows |
+| `norm_iLISI` | The same, rescaled to 0–1 | Higher |
+| `CiLISI` | Batch mixing *within each cell type* | Higher |
+| `norm_cLISI` | Cell-type separation, rescaled to 0–1 | Higher |
+| `celltype_ASW` | Cell-type silhouette | Higher |
+| `ARI` | Agreement between clusters and cell-type labels (from `mclust`) | Higher |
+
+# Part 1: Pancreas
+
+**The problem:** pancreatic islet cells were profiled by several studies,
+each with a different technology. The same cell types should be present in
+every study, but without integration they tend to separate by technology.
+
+`panc8` has islet cells from several technologies (`tech`), with cell-type
+labels from the original studies (`celltype`).
+
+## 1a. Without integration
+
+All the steps up to the unintegrated UMAP, in one chunk. Each technology is
+kept in its own layer so it can be integrated later.
+
+```{r panc8-unintegrated}
+panc8 <- readRDS(params$panc8_rds)
+
+# One layer per technology
+panc8[["RNA"]] <- split(panc8[["RNA"]], f = panc8$tech)
+
+# Standard workflow
+panc8 <- NormalizeData(panc8)
+panc8 <- FindVariableFeatures(panc8)
+panc8 <- ScaleData(panc8)
+panc8 <- RunPCA(panc8, verbose = FALSE)
+
+# Clusters and UMAP without integration (default settings; RunUMAP needs dims,
+# so it uses 1:10 to match FindNeighbors' default)
+panc8 <- FindNeighbors(panc8, reduction = "pca")
+panc8 <- FindClusters(panc8, cluster.name = "clusters_pca")
+panc8 <- RunUMAP(panc8, reduction = "pca", dims = 1:10, reduction.name = "umap_pca")
+
+table(panc8$celltype, panc8$tech)
+```
+
+```{r panc8-unintegrated-plot}
+DimPlot(panc8, reduction = "umap_pca", group.by = c("tech", "celltype"))
+```
+
+Score the unintegrated PCA. This is the pattern you will follow for each
+integration.
+
+```{r panc8-metrics-none}
+m <- getIntegrationMetrics(panc8, meta.label = "celltype", meta.batch = "tech",
+                           method.reduction = "pca",
+                           metrics = c("iLISI", "norm_iLISI", "CiLISI",
+                                       "norm_cLISI", "celltype_ASW"))
+
+metrics_none <- data.frame(
+  method       = "none",
+  iLISI        = m$iLISI,
+  norm_iLISI   = m$norm_iLISI,
+  CiLISI       = m$CiLISI,
+  norm_cLISI   = m$norm_cLISI,
+  celltype_ASW = m$celltype_ASW,
+  ARI          = adjustedRandIndex(panc8$clusters_pca, panc8$celltype)
+)
+metrics_none
+```
+
+## 1b. Integrate with Harmony
+
+**Your turn.** Use `IntegrateLayers()` to run Harmony on the PCA, and save the
+result as a new reduction called `"harmony"`. See `?IntegrateLayers` and
+`?HarmonyIntegration` or https://satijalab.org/seurat/articles/integration#perform-streamlined-one-line-integrative-analysis
+
+- Which existing reduction should Harmony start from?
+
+
+```{r panc8-harmony}
+# Your code here
+
+```
+
+## 1c. Integrate with CCA
+
+**Your turn.** Do the same with Seurat's CCA integration, saving the result as
+a reduction called `"cca"`. Only one part of your Harmony call needs to change.
+
+```{r panc8-cca}
+# Your code here
+
+```
+
+## 1d. Clusters and UMAP for each integration
+
+Given. These run once the `"harmony"` and `"cca"` reductions exist. Both
+methods correct the embedding, not the counts, so the neighbor graph,
+clusters and UMAP have to be recomputed from each new reduction.
+
+```{r panc8-downstream}
+panc8 <- FindNeighbors(panc8, reduction = "harmony")
+panc8 <- FindClusters(panc8, cluster.name = "clusters_harmony")
+panc8 <- RunUMAP(panc8, reduction = "harmony", dims = 1:10, reduction.name = "umap_harmony")
+
+panc8 <- FindNeighbors(panc8, reduction = "cca")
+panc8 <- FindClusters(panc8, cluster.name = "clusters_cca")
+panc8 <- RunUMAP(panc8, reduction = "cca", dims = 1:10, reduction.name = "umap_cca")
+```
+
+```{r panc8-plots, fig.height = 12}
+(DimPlot(panc8, reduction = "umap_pca",     group.by = c("tech", "celltype")) + ggtitle("None")) /
+(DimPlot(panc8, reduction = "umap_harmony", group.by = c("tech", "celltype")) + ggtitle("Harmony")) /
+(DimPlot(panc8, reduction = "umap_cca",     group.by = c("tech", "celltype")) + ggtitle("CCA"))
+```
+
+## 1e. Score both integrations
+
+**Your turn.** Following the pattern in `panc8-metrics-none`, score the
+`"harmony"` and `"cca"` reductions, using the matching clusters for ARI. Name
+the results `metrics_harmony` and `metrics_cca`, then combine all three into
+one table with `rbind()`.
+
+```{r panc8-metrics-integrated}
+# Your code here
+
+```
+
+**Questions.** Answer each one with specific values from your metrics table.
+
+1. **Batch mixing.** Compare iLISI and CiLISI for no integration, Harmony and
+   CCA. How much did each integration improve batch mixing? Which method
+   mixed the technologies more?
+   
+   
+   
+   
+   
+   
+2. **Biology preserved.** Compare norm_cLISI, cell-type silhouette and ARI
+   across the three. Did either integration make cell types less distinct
+   than before? By how much?
+
+
+
+
+
+# Part 2: Cell lines
+
+**The problem:** a simple experiment where we know the right answer. Three
+10x datasets of human cell lines:
+
+| Batch | Contains |
+| --- | --- |
+| `293t` | 293T cells only |
+| `jurkat` | Jurkat cells only |
+| `mix` | A 50:50 mixture of Jurkat and 293T |
+
+Two cell types in three batches. Each cell line appears in two batches, and
+the mixture contains both in roughly equal proportions.
+
+**Before running anything, predict:**
+
+- What should a correct integration look like on the UMAP?
+
+
+
+
+
+
+## 2a. Load and prepare the cells
+
+Given. The three batches have been merged into one object, with the batch in
+`dataset` and the cell line in `cell_type`. This chunk splits the layers by
+batch and runs the standard workflow up to PCA.
+
+```{r cells-prepare}
+cells <- readRDS(params$cells_rds)
+table(cells$dataset, cells$cell_type)
+
+# One layer per batch
+cells[["RNA"]] <- split(cells[["RNA"]], f = cells$dataset)
+
+# Standard workflow
+cells <- NormalizeData(cells)
+cells <- FindVariableFeatures(cells)
+cells <- ScaleData(cells)
+cells <- RunPCA(cells, verbose = FALSE)
+
+# Clusters and UMAP without integration
+cells <- FindNeighbors(cells, reduction = "pca")
+cells <- FindClusters(cells, cluster.name = "clusters_pca")
+cells <- RunUMAP(cells, reduction = "pca", dims = 1:10, reduction.name = "umap_pca")
+```
+
+## 2b. How were the cells labelled?
+
+The pure batches are labelled by their cell line. The mixture was labelled
+using *XIST*: 293T cells come from a female donor and express *XIST*; Jurkat
+cells come from a male donor and don't.
+
+```{r cells-xist}
+FeaturePlot(cells, features = "XIST", reduction = "umap_pca", order = TRUE) |
+  DimPlot(cells, reduction = "umap_pca", group.by = "cell_type")
+```
+
+**Question:** Jurkat is a T-cell leukemia line, and 293T is derived from
+embryonic kidney cells. How else could you label the cells in the mixture,
+independently of *XIST*?
+
+
+
+
+
+
+
+## 2c. Integrate
+
+**Your turn.** Run Harmony and CCA on `cells`, saving the reductions as
+`"harmony"` and `"cca"`. The batch comes from how the layers were split in
+2a, so your Part 1 calls should work with only the object name changed.
+
+```{r cells-integrate}
+# Your code here
+
+```
+
+Given. Clusters and UMAP for each integration.
+
+```{r cells-downstream}
+cells <- FindNeighbors(cells, reduction = "harmony")
+cells <- FindClusters(cells, cluster.name = "clusters_harmony")
+cells <- RunUMAP(cells, reduction = "harmony", dims = 1:10, reduction.name = "umap_harmony")
+
+cells <- FindNeighbors(cells, reduction = "cca")
+cells <- FindClusters(cells, cluster.name = "clusters_cca")
+cells <- RunUMAP(cells, reduction = "cca", dims = 1:10, reduction.name = "umap_cca")
+
+cells <- JoinLayers(cells)
+```
+
+```{r cells-plots, fig.height = 12}
+(DimPlot(cells, reduction = "umap_pca",     group.by = c("dataset", "cell_type")) + ggtitle("None")) /
+(DimPlot(cells, reduction = "umap_harmony", group.by = c("dataset", "cell_type")) + ggtitle("Harmony")) /
+(DimPlot(cells, reduction = "umap_cca",     group.by = c("dataset", "cell_type")) + ggtitle("CCA"))
+```
+
+## 2d. Score
+
+**Your turn.** Score the `"pca"`, `"harmony"` and `"cca"` reductions of
+`cells`, following your Part 1 code. Here the batch column is `dataset` and
+the cell-type column is `cell_type`. Combine the three into one table called
+`metrics_cells`.
+
+```{r cells-metrics}
+# Your code here
+
+```
+
+**Questions:**
+
+1. Which method gives a correct integration? Use both the UMAPs and the
+   metrics.
+   
+   
+   
+   
+
+2. If you had only looked at the UMAP colored by batch, or only at iLISI,
+   which method would you have chosen?
+
+
+
+
+
+
+```{r session}
+sessionInfo()
+```
