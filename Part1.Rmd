@@ -335,7 +335,8 @@ looks for anchors between pairs of datasets and finds matches between the 293T a
 only cell lines. 
 
 CCA has been shown to be a reliable and widely used choice for integration in more real
-settings. 
+settings. It's also possible we could rescue its performance by tweaking some of its
+parameters which we haven't explored in-depth.
 
 Every integration method makes assumptions so make sure you check what they assume about
 your data, and check what the integration results look like. 
