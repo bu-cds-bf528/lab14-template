@@ -296,7 +296,12 @@ by `Method`.
   `balanced`
 - the number of clusters
 - `clisi_by_type()`, combined with `clisi_df` so you can compare it with the
-  balanced data
+  balanced data:
+  - `my_clisi <- clisi_by_type(my_version, "my_version")` (your object plus a label for the table)
+  - `all_clisi <- dplyr::bind_rows(clisi_df, my_clisi)` (stacks your rows under the existing ones)
+  - `all_clisi[all_clisi$CellType == my_cell_type, ]` (shows only your cell type)
+  
+  This is **raw** cLISI: higher means more mixing with other cell types (worse).
 
 ```{r my-version-plots}
 # Your code here
