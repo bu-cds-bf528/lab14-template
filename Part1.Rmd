@@ -326,7 +326,19 @@ the cell-type column is `cell_type`. Combine the three into one table called
    which method would you have chosen?
 
 
+**Important Note**
 
+This is not meant to suggest that CCA does not perform well, only that you should
+always check to see what integration is actually doing to your data. This setup
+is unusual in that each dataset only contains one or two distinct cell lines. CCA
+looks for anchors between pairs of datasets and finds matches between the 293T and Jurkat
+only cell lines. 
+
+CCA has been shown to be a reliable and widely used choice for integration in more real
+settings. 
+
+Every integration method makes assumptions so make sure you check what they assume about
+your data, and check what the integration results look like. 
 
 
 
