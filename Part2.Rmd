@@ -259,6 +259,22 @@ batch2 <- "10x Chromium (v3)"   # check against the tables printed above
 your chosen cell type in `batch2`. Check the result with a table of `CellType`
 by `Method`.
 
+**Hints**
+
+- **Pick a cell type.** To see the exact names (spelling and capitalisation must match), run:
+  `table(versions$balanced$CellType, versions$balanced$Method)`
+- **Reading the `subset()` line:** `subset()` *keeps* the cells for which the condition is TRUE.
+  - `Method != batch2` is TRUE for every cell in the first batch.
+  - `CellType != my_cell_type` is TRUE for every cell that isn't your chosen type.
+  - `|` means "or", so a cell is kept if **either** is TRUE.
+  
+  The only cells that fail both tests are cells of your type in batch2, so those are the only cells removed. Your cell type stays in the first batch.
+- **Check that it worked** before going on. Your cell type should show 0 in one batch and the original count in the other:
+  `table(my_version$CellType, my_version$Method)`
+- **Then reuse the helper functions** in the order you used them above: `process_version()` → `plot_clusters_vs_labels()` → `highlight_cell_type()` → `clisi_by_type()`.
+- **Compare with the balanced version.** Did the number of clusters change? Where did the remaining cells of your type end up?
+
+
 ```{r my-version-make}
 # Your code here
 
@@ -273,7 +289,7 @@ by `Method`.
 
 **Step 3. Look at the result.** Use the helpers on your processed object:
 
-- `plot_clusters_vs_labels()`, with `reference = balanced`
+- `plot_clusters_vs_labels()`
 - `highlight_cell_type()` for your chosen cell type, next to the same plot for
   `balanced`
 - the number of clusters
