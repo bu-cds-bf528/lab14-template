@@ -7,7 +7,7 @@ output:
     toc: true
     toc_float: true
 params:
-  rds: "pbmc_imbalance.rds"
+  rds: "/projectnb/bf528/materials/labs/lab14/pbmc_imbalance.rds"
 ---
 
 ```{r setup, include=FALSE}

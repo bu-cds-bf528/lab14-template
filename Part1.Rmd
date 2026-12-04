@@ -8,6 +8,7 @@ output:
     toc_float: true
 params:
   panc8_rds: "/projectnb/bf528/materials/labs/lab14/panc8.rds"
+  cell_rds: "/projectnb/bf528/materials/labs/lab14/cell_lines.rds"
 ---
 
 ```{r setup, include=FALSE}
