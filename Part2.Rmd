@@ -190,6 +190,8 @@ highlight_cell_type(balanced,  "Cytotoxic T cell", "Cytotoxic T cells, balanced"
 
 # cLISI per cell type
 
+Note: this is raw cLISI (lower is better; 1 = neighbours all the same type), unlike norm_cLISI in Parts 1–2.
+
 ```{r clisi}
 clisi_df <- bind_rows(clisi_by_type(balanced,  "balanced"),
                       clisi_by_type(version_a, "version_a"),
